@@ -22,7 +22,8 @@ class TradeIdea(BaseModel):
     # Field order matters: the model writes the JSON top to bottom, so reasons come FIRST (think, then
     # decide). With the numbers first it committed to 0 before reasoning, then argued the opposite.
     # No "action" field: the code derives buy/sell/hold from the size, so they can't contradict.
-    reasons: list[str] = Field(max_length=3, description="1-3 short reasons, each based on the memo")
+    # No max_length: Ollama doesn't enforce it while writing, so a 4th reason failed the whole answer.
+    reasons: list[str] = Field(description="1-3 short reasons, each based on the memo")
     confidence: int = Field(ge=0, le=100, description="how sure you are of this decision: 0 = not at all, 100 = certain")
     target_weight: float = Field(ge=0, le=1, description=(
         "how much of the money allowed for this stock you want invested after this decision, "
@@ -57,8 +58,8 @@ async def propose_with_ai(ticker: str, memo: dict, current_weight: float, max_we
         idea = await get_provider().generate_structured(prompt, TradeIdea, model=settings.orchestrator_model, system=SYSTEM)
     except Exception as e:  # the LLM failed: fall back to the plain rule, and say so
         p = memo_rule(ticker, memo, current_weight, max_weight)
-        p.reason = f"AI failed ({type(e).__name__}), fell back to the memo rule"
+        p.reason = f"AI failed ({type(e).__name__}: {str(e)[:120]}), fell back to the memo rule"
         return p
     target = idea.target_weight * max_weight
     action = "buy" if target > current_weight + 1e-9 else "sell" if target < current_weight - 1e-9 else "hold"
-    return Proposal(ticker, action, target, idea.confidence, "; ".join(idea.reasons))
+    return Proposal(ticker, action, target, idea.confidence, "; ".join(idea.reasons[:3]))

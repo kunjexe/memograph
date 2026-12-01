@@ -106,3 +106,11 @@ def test_reasons_come_before_the_numbers():
     # The model fills the JSON in schema order: it must reason before it commits to a size.
     from memograph.trading.strategy_agent import TradeIdea
     assert list(TradeIdea.model_json_schema()["properties"]) == ["reasons", "confidence", "target_weight"]
+
+
+async def test_extra_reasons_are_cut_not_fatal(monkeypatch):
+    # Real case (SAP, 3 Sep 2026): a 4th reason made the whole answer fail.
+    llm = FakeLLM({"reasons": ["a", "b", "c", "d"], "confidence": 70, "target_weight": 1.0})
+    monkeypatch.setattr(strategy_agent, "get_provider", lambda: llm)
+    p = await propose_with_ai("X", MEMO, 0.0, 0.1)
+    assert p.action == "buy" and p.reason == "a; b; c"

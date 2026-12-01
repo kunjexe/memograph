@@ -55,7 +55,7 @@ async def propose_with_ai(ticker: str, memo: dict, current_weight: float, max_we
         "How much should be invested in this stock now?"
     )
     try:
-        idea = await get_provider().generate_structured(prompt, TradeIdea, model=settings.orchestrator_model, system=SYSTEM)
+        idea = await get_provider().generate_structured(prompt, TradeIdea, model=settings.strategy_model or settings.orchestrator_model, system=SYSTEM)
     except Exception as e:  # the LLM failed: fall back to the plain rule, and say so
         p = memo_rule(ticker, memo, current_weight, max_weight)
         p.reason = f"AI failed ({type(e).__name__}: {str(e)[:120]}), fell back to the memo rule"

@@ -37,7 +37,7 @@ async def check_ollama() -> str:
     async with httpx.AsyncClient(timeout=10) as client:
         tags = (await client.get(f"{settings.ollama_url}/api/tags")).json()
     names = [m["name"] for m in tags.get("models", [])]
-    for model in {settings.specialist_model, settings.orchestrator_model}:
+    for model in {settings.specialist_model, settings.orchestrator_model, settings.strategy_model} - {""}:
         if model not in names:
             raise RuntimeError(f"model '{model}' missing. Run: ollama pull {model}  (you have: {names})")
     reply = await get_provider().generate_structured(

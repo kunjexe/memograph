@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     llm_provider: str = "ollama"  # "ollama" now; "anthropic" added later
     specialist_model: str = "qwen3:8b"
     orchestrator_model: str = "qwen3:8b"
+    strategy_model: str = ""  # the buy/sell decision; empty = use orchestrator_model
 
     newsapi_key: str = ""
     anthropic_api_key: str = ""

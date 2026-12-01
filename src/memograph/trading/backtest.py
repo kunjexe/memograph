@@ -1,22 +1,27 @@
 """Replay history day by day and see what a strategy would have done.
 
+One engine for every strategy: rule-based baselines and the AI alike, so all are
+judged under exactly the same rules.
+
 Honesty rules (each one makes results look worse, and each one is closer to reality):
 - No look-ahead: the strategy decides at day t's close using data up to day t only,
   and the trade happens at day t+1's close. It never sees the price it trades at.
 - Every trade pays a fee and slippage.
 - Every proposal goes through the same risk engine as live trading would.
 """
+import inspect
 import math
 from dataclasses import dataclass, field
 from datetime import date
 from statistics import mean, stdev
-from typing import Callable
+from typing import Awaitable, Callable
 
 from memograph.data.schemas import PriceBar
 from memograph.trading.portfolio import Fill, Portfolio
 from memograph.trading.risk import Proposal, RiskLimits, review
 
-Strategy = Callable[[str, list[PriceBar]], Proposal]
+# (ticker, history up to today, current weight) -> a proposal, None for "no decision today", or an awaitable of either
+Strategy = Callable[[str, list[PriceBar], float], "Proposal | None | Awaitable[Proposal | None]"]
 TRADING_DAYS = 252
 
 
@@ -25,7 +30,7 @@ class BacktestResult:
     name: str
     equity: list[tuple[date, float]]
     fills: list[Fill]
-    rejected: list[tuple[date, str]] = field(default_factory=list)  # (day, why the risk engine said no)
+    decisions: list[dict] = field(default_factory=list)  # every proposal and what the risk engine did with it
     metrics: dict = field(default_factory=dict)
 
 
@@ -48,42 +53,48 @@ def performance(equity: list[float], start_value: float) -> dict:
     }
 
 
-def run_backtest(
+async def run_backtest(
     name: str, ticker: str, prices: list[PriceBar], strategy: Strategy, *,
     start_index: int = 0, start_cash: float = 10_000, fee_bps: float = 10, slippage_bps: float = 5,
     limits: RiskLimits | None = None, min_change: float = 0.01,
 ) -> BacktestResult:
     """start_index: first day to trade (earlier days are only history, e.g. for a 200-day average).
-    fee_bps=10 means 0.10% per trade; slippage_bps=5 means 0.05%. min_change: ignore tiny rebalances."""
+    fee_bps=10 means 0.10% per trade; slippage_bps=5 means 0.05%. min_change: ignore tiny rebalances.
+    limits=None: no risk engine (proposals are followed as they are)."""
+    # ponytail: one ticker per backtest; a multi-stock portfolio needs a price per held ticker each day
     pf = Portfolio(cash=start_cash)
     equity: list[tuple[date, float]] = []
-    rejected: list[tuple[date, str]] = []
+    decisions: list[dict] = []
     pending: float | None = None   # target weight decided yesterday, traded today
     prev_value = start_cash
 
     for i in range(start_index, len(prices)):
         bar = prices[i]
+        now = {ticker: bar.close}
         if pending is not None:  # execute yesterday's decision at today's close
-            current = pf.weight(ticker, {ticker: bar.close})
-            if abs(pending - current) >= min_change:
-                pf.rebalance_to(bar.day, ticker, pending, bar.close, fee_bps, slippage_bps)
+            if abs(pending - pf.weight(ticker, now)) >= min_change:
+                pf.rebalance_to(bar.day, ticker, pending, now, fee_bps, slippage_bps)
             pending = None
-        value = pf.value({ticker: bar.close})
+        value = pf.value(now)
         equity.append((bar.day, value))
-        day_return = value / prev_value - 1
-        prev_value = value
+        day_return, prev_value = value / prev_value - 1, value
 
-        proposal = strategy(ticker, prices[: i + 1])          # sees data up to today only
-        current = pf.weight(ticker, {ticker: bar.close})
+        current = pf.weight(ticker, now)
+        proposal = strategy(ticker, prices[: i + 1], current)   # sees data up to today only
+        if inspect.isawaitable(proposal):
+            proposal = await proposal
+        if proposal is None:
+            continue
         if limits is None:
-            decision_target = current if proposal.action == "hold" else proposal.target_weight
+            approved, target, risk = True, current if proposal.action == "hold" else proposal.target_weight, ""
         else:
             d = review(proposal, limits, current, day_return)
-            if not d.approved:
-                rejected.append((bar.day, "; ".join(d.reasons)))
-            decision_target = d.target_weight
-        if abs(decision_target - current) >= min_change:
-            pending = decision_target
+            approved, target, risk = d.approved, d.target_weight, "; ".join(d.reasons)
+        decisions.append({"day": bar.day.isoformat(), "action": proposal.action, "proposed": round(proposal.target_weight, 3),
+                          "confidence": proposal.confidence, "approved": approved, "target": round(target, 3),
+                          "why": proposal.reason, "risk": risk})
+        if abs(target - current) >= min_change:
+            pending = target
 
     values = [v for _, v in equity]
     metrics = performance(values, start_cash)
@@ -93,4 +104,4 @@ def run_backtest(
         "final_value": round(values[-1], 2),
         "days": len(values),
     })
-    return BacktestResult(name, equity, pf.fills, rejected, metrics)
+    return BacktestResult(name, equity, pf.fills, decisions, metrics)

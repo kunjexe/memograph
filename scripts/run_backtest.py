@@ -29,7 +29,7 @@ async def main(ticker: str, years: int) -> None:
           f"fee 0.10% + slippage 0.05% per trade, decision at close, trade next day\n")
     print(f"{'Strategy':<22}{'Return':>9}{'Per year':>10}{'Max fall':>10}{'Volatility':>12}{'Sharpe':>8}{'Trades':>8}{'Fees':>9}")
     for name, strategy in BASELINES.items():
-        m = run_backtest(name, ticker, prices, strategy, start_index=WARMUP).metrics
+        m = (await run_backtest(name, ticker, prices, strategy, start_index=WARMUP)).metrics
         print(f"{name:<22}{pct(m['total_return']):>9}{pct(m['cagr']):>10}{pct(m['max_drawdown']):>10}"
               f"{m['volatility'] * 100:>11.1f}%{m['sharpe']:>8.2f}{m['trades']:>8}{m['fees_paid']:>9.2f}")
     print("\nPer year = average yearly growth. Max fall = biggest drop from a peak. "

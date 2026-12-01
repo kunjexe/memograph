@@ -54,7 +54,7 @@ def test_sell_can_only_reduce():
 
 def test_fees_and_slippage_cost_money():
     pf = Portfolio(cash=10_000)
-    pf.rebalance_to(date(2024, 1, 1), "X", 1.0, 100.0, fee_bps=10, slippage_bps=5)
+    pf.rebalance_to(date(2024, 1, 1), "X", 1.0, {"X": 100.0}, fee_bps=10, slippage_bps=5)
     assert pf.cash >= 0
     assert pf.value({"X": 100.0}) < 10_000   # bought above the quote and paid a fee
 
@@ -69,43 +69,48 @@ def test_cannot_overspend_or_short():
 
 # ---------- backtest ----------
 
-def test_cash_returns_exactly_zero():
-    r = run_backtest("cash", "X", bars([100 + i for i in range(50)]), stay_in_cash)
+async def test_cash_returns_exactly_zero():
+    r = await run_backtest("cash", "X", bars([100 + i for i in range(50)]), stay_in_cash)
     assert r.metrics["total_return"] == 0 and r.metrics["trades"] == 0
 
 
-def test_buy_and_hold_follows_the_price_minus_costs():
-    r = run_backtest("bh", "X", bars([100] * 5 + [200] * 5), buy_and_hold)
+async def test_buy_and_hold_follows_the_price_minus_costs():
+    r = await run_backtest("bh", "X", bars([100] * 5 + [200] * 5), buy_and_hold)
     assert r.metrics["trades"] == 1
     assert 0.98 < r.metrics["total_return"] < 1.0   # price doubled; a little lost to fee and slippage
 
 
-def test_no_look_ahead_strategy_never_sees_tomorrow():
+async def test_no_look_ahead_strategy_never_sees_tomorrow():
     prices = bars([100 + i for i in range(30)])
     seen = []
 
-    def spy(ticker, history):
+    def spy(ticker, history, current):
         seen.append(len(history))
         return buy_and_hold(ticker, history)
 
-    run_backtest("spy", "X", prices, spy, start_index=10)
+    await run_backtest("spy", "X", prices, spy, start_index=10)
     assert seen[0] == 11 and seen[-1] == 30   # day i sees exactly i+1 bars, never more
 
 
-def test_trade_happens_the_day_after_the_decision():
-    r = run_backtest("bh", "X", bars([100, 100, 150]), buy_and_hold)
+async def test_trade_happens_the_day_after_the_decision():
+    r = await run_backtest("bh", "X", bars([100, 100, 150]), buy_and_hold)
     assert r.fills[0].day == date(2024, 1, 2)   # decided on day 1, traded on day 2
 
 
-def test_crossover_exits_a_falling_market():
+async def test_crossover_exits_a_falling_market():
     up, down = [100 + i for i in range(250)], [349 - 2 * i for i in range(150)]
     prices = bars(up + down)
-    bh = run_backtest("bh", "X", prices, buy_and_hold, start_index=200)
-    ma = run_backtest("ma", "X", prices, ma_crossover, start_index=200)
+    bh = await run_backtest("bh", "X", prices, buy_and_hold, start_index=200)
+    ma = await run_backtest("ma", "X", prices, ma_crossover, start_index=200)
     assert ma.metrics["max_drawdown"] > bh.metrics["max_drawdown"]   # smaller fall (less negative)
     assert ma.metrics["trades"] == 2                                 # in once, out once
 
 
-def test_risk_engine_in_the_loop():
-    r = run_backtest("bh", "X", bars([100] * 10), buy_and_hold, limits=RiskLimits(max_position_weight=0.10))
+async def test_risk_engine_in_the_loop():
+    r = await run_backtest("bh", "X", bars([100] * 10), buy_and_hold, limits=RiskLimits(max_position_weight=0.10))
     assert r.fills[0].qty * r.fills[0].price == pytest.approx(1_000, rel=0.01)   # capped at 10% of 10,000
+
+
+async def test_every_decision_is_logged_with_the_risk_verdict():
+    r = await run_backtest("bh", "X", bars([100] * 5), buy_and_hold, limits=RiskLimits(min_confidence=101))
+    assert len(r.decisions) == 5 and not r.decisions[0]["approved"] and "confidence" in r.decisions[0]["risk"]

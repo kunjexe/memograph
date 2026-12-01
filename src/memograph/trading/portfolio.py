@@ -45,10 +45,10 @@ class Portfolio:
         self.fills.append(fill)
         return fill
 
-    def rebalance_to(self, day: date, ticker: str, target_weight: float, price: float,
+    def rebalance_to(self, day: date, ticker: str, target_weight: float, prices: dict[str, float],
                      fee_bps: float, slippage_bps: float) -> Fill | None:
-        """Buy or sell so `ticker` makes up `target_weight` of the portfolio."""
-        prices = {**{t: price for t in self.positions}, ticker: price}
+        """Buy or sell so `ticker` makes up `target_weight` of the portfolio. `prices`: every held ticker."""
+        price = prices[ticker]
         total = self.value(prices)
         current = self.positions.get(ticker, 0.0)
         target_shares = total * target_weight / price

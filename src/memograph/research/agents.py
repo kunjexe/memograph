@@ -5,6 +5,7 @@ Flow:  profile -> (fundamentals, news, market in parallel) -> risk
 """
 import json
 import time
+from datetime import timedelta
 from functools import wraps
 
 from memograph.core.config import settings
@@ -105,9 +106,9 @@ async def fundamentals_agent(state: dict) -> dict:
 async def news_agent(state: dict) -> dict:
     ticker = state["ticker"]
     name = state.get("company_name") or ticker
-    articles = await get_news(
-        company_query(name, ticker), end=state.get("as_of"), languages=market_for(ticker).news_languages
-    )
+    as_of = state.get("as_of")
+    end = as_of - timedelta(days=1) if as_of else None  # never news from the decision day onwards
+    articles = await get_news(company_query(name, ticker), end=end, languages=market_for(ticker).news_languages)
     items = [
         {"id": i, "date": f"{a.published_at:%Y-%m-%d}", "source": a.source, "title": a.title,
          "summary": (a.description or "")[:300], "url": a.url}

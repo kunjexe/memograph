@@ -5,8 +5,6 @@ It only proposes. The risk engine (risk.py) decides. Two versions:
 - memo_rule: no AI, just follows the memo's own recommendation. A useful comparison
   ("does the extra AI step add anything?") and the fallback when the LLM fails.
 """
-from typing import Literal
-
 from pydantic import BaseModel, Field
 
 from memograph.core.config import settings
@@ -21,11 +19,14 @@ SYSTEM = (
 
 
 class TradeIdea(BaseModel):
-    action: Literal["buy", "sell", "hold"]
+    # Field order matters: the model writes the JSON top to bottom, so reasons come FIRST (think, then
+    # decide). With the numbers first it committed to 0 before reasoning, then argued the opposite.
+    # No "action" field: the code derives buy/sell/hold from the size, so they can't contradict.
+    reasons: list[str] = Field(max_length=3, description="1-3 short reasons, each based on the memo")
+    confidence: int = Field(ge=0, le=100, description="how sure you are of this decision: 0 = not at all, 100 = certain")
     target_weight: float = Field(ge=0, le=1, description=(
-        "how much of the money allowed for this stock you want invested: 0 = none, 0.5 = half, 1 = all of it"))
-    confidence: int = Field(ge=0, le=100)
-    reasons: list[str] = Field(description="1-3 short reasons, each based on the memo")
+        "how much of the money allowed for this stock you want invested after this decision, "
+        "consistent with your reasons: 0 = none, 0.5 = half, 1 = all of it. Keep the current level to hold."))
 
 
 def _memo_text(memo: dict) -> str:
@@ -50,7 +51,7 @@ async def propose_with_ai(ticker: str, memo: dict, current_weight: float, max_we
     prompt = (
         f"Stock: {ticker}\nCurrently invested: {held * 100:.0f}% of the amount allowed for this stock.\n\n"
         f"Research memo (claims that passed a citation check):\n{_memo_text(memo)}\n\n"
-        "What should we do with this position?"
+        "How much should be invested in this stock now?"
     )
     try:
         idea = await get_provider().generate_structured(prompt, TradeIdea, model=settings.orchestrator_model, system=SYSTEM)
@@ -58,4 +59,6 @@ async def propose_with_ai(ticker: str, memo: dict, current_weight: float, max_we
         p = memo_rule(ticker, memo, current_weight, max_weight)
         p.reason = f"AI failed ({type(e).__name__}), fell back to the memo rule"
         return p
-    return Proposal(ticker, idea.action, idea.target_weight * max_weight, idea.confidence, "; ".join(idea.reasons))
+    target = idea.target_weight * max_weight
+    action = "buy" if target > current_weight + 1e-9 else "sell" if target < current_weight - 1e-9 else "hold"
+    return Proposal(ticker, action, target, idea.confidence, "; ".join(idea.reasons))

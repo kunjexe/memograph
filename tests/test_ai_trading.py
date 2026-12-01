@@ -35,7 +35,7 @@ def test_memo_rule():
 
 
 async def test_ai_proposal_scales_to_the_allowed_size(monkeypatch):
-    llm = FakeLLM({"action": "buy", "target_weight": 0.5, "confidence": 75, "reasons": ["margins"]})
+    llm = FakeLLM({"target_weight": 0.5, "confidence": 75, "reasons": ["margins"]})
     monkeypatch.setattr(strategy_agent, "get_provider", lambda: llm)
     p = await propose_with_ai("X", MEMO, current_weight=0.0, max_weight=0.10)
     assert p.action == "buy" and abs(p.target_weight - 0.05) < 1e-9 and p.confidence == 75
@@ -91,3 +91,18 @@ async def test_low_confidence_ai_buy_is_rejected_and_logged():
     r = await run_backtest("rule", "X", prices, from_memos(memos, rule, 1.0), limits=RiskLimits(max_position_weight=1.0))
     log = r.decisions
     assert r.metrics["trades"] == 0 and not log[0]["approved"] and "confidence 30" in log[0]["risk"]
+
+
+async def test_action_comes_from_the_size_not_the_model(monkeypatch):
+    # Real case (SAP, 3 Sep 2026): the model said "hold" at 0% while arguing to buy.
+    def reply(w):
+        return FakeLLM({"target_weight": w, "confidence": 70, "reasons": ["r"]})
+    for w, current, expected in [(0.5, 0.0, "buy"), (0.0, 0.05, "sell"), (0.5, 0.05, "hold")]:
+        monkeypatch.setattr(strategy_agent, "get_provider", lambda: reply(w))
+        assert (await propose_with_ai("X", MEMO, current, 0.10)).action == expected
+
+
+def test_reasons_come_before_the_numbers():
+    # The model fills the JSON in schema order: it must reason before it commits to a size.
+    from memograph.trading.strategy_agent import TradeIdea
+    assert list(TradeIdea.model_json_schema()["properties"]) == ["reasons", "confidence", "target_weight"]
